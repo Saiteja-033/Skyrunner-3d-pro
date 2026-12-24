@@ -1,0 +1,1569 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>SKY RUNNER: ESP32 AIR MOUSE EDITION PRO</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #070b17;
+      font-family: 'Inter', sans-serif;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: crosshair;
+    }
+    .font-hud { font-family: 'Orbitron', sans-serif; }
+    .glass {
+      background: rgba(10, 16, 32, 0.62);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.42);
+    }
+    .glass-gold {
+      background: rgba(251, 191, 36, 0.14);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(251, 191, 36, 0.48);
+    }
+    .glass-cyan {
+      background: rgba(56, 189, 248, 0.14);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(56, 189, 248, 0.5);
+    }
+    @keyframes pulseGlow {
+      0%, 100% { box-shadow: 0 0 22px rgba(251, 146, 60, 0.45); }
+      50% { box-shadow: 0 0 42px rgba(251, 146, 60, 0.9); }
+    }
+    @keyframes popFade {
+      0% { transform: translate(-50%, 0) scale(0.85); opacity: 0; }
+      20% { transform: translate(-50%, -12px) scale(1.08); opacity: 1; }
+      80% { transform: translate(-50%, -26px) scale(1); opacity: 1; }
+      100% { transform: translate(-50%, -44px) scale(0.95); opacity: 0; }
+    }
+    .btn-play { animation: pulseGlow 2.2s infinite ease-in-out; }
+    .popup-anim { animation: popFade 1.1s ease-out forwards; }
+    .vignette {
+      background: radial-gradient(circle at center, transparent 56%, rgba(3, 6, 18, 0.62) 100%);
+      pointer-events: none;
+    }
+    /* Custom speed lines overlay during afterburner boost */
+    #speed-lines {
+      background: repeating-conic-gradient(
+        from 0deg,
+        transparent 0deg 6deg,
+        rgba(186, 230, 253, 0.12) 6deg 6.6deg,
+        transparent 6.6deg 14deg
+      );
+      mask-image: radial-gradient(circle at center, transparent 36%, black 75%);
+      -webkit-mask-image: radial-gradient(circle at center, transparent 36%, black 75%);
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+    }
+    input[type="range"] {
+      accent-color: #f59e0b;
+    }
+  </style>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body class="relative w-full h-full overflow-hidden text-white">
+
+  <!-- 3D WebGL Canvas Container -->
+  <div id="canvas-container" class="absolute inset-0 w-full h-full"></div>
+
+  <!-- Atmospheric & Boost Speed-Lines Overlays -->
+  <div class="absolute inset-0 vignette z-10"></div>
+  <div id="speed-lines" class="absolute inset-0 z-10 opacity-0"></div>
+
+  <!-- Dynamic Floating Event Popup (Near Miss / Shield / Sector Up) -->
+  <div id="popup-container" class="absolute inset-0 z-25 pointer-events-none overflow-hidden"></div>
+
+  <!-- Top Cockpit HUD (Visible during play) -->
+  <div id="hud" class="absolute inset-x-0 top-0 z-20 p-3 sm:p-4 flex items-start justify-between pointer-events-none opacity-0 transition-opacity duration-300">
+    <!-- Left Telemetry: Score, Combo, Hull/Lives -->
+    <div class="flex flex-col gap-2">
+      <div class="glass rounded-xl px-4 py-2 min-w-[148px]">
+        <div class="flex items-center justify-between gap-3">
+          <span class="text-[10px] tracking-[0.2em] text-amber-300/90 uppercase font-hud">Score</span>
+          <span id="hud-sector" class="text-[10px] font-hud px-1.5 py-0.5 rounded bg-white/10 text-sky-300">SEC 1</span>
+        </div>
+        <div id="hud-score" class="text-2xl sm:text-3xl font-black font-hud tracking-wider leading-tight">0</div>
+        <div class="flex items-center gap-2 mt-0.5">
+          <span class="text-[10px] text-slate-300/70 uppercase tracking-widest">Best</span>
+          <span id="hud-best" class="text-xs font-hud text-amber-200">0</span>
+        </div>
+      </div>
+
+      <!-- Hull Integrity Hearts / Lives & Shield Badge -->
+      <div class="flex items-center gap-2">
+        <div id="hull-container" class="glass rounded-lg px-2.5 py-1.5 flex items-center gap-1.5" title="Hull Integrity">
+          <svg class="hull-heart w-4 h-4 text-rose-500 fill-rose-500 transition-all" viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+          <svg class="hull-heart w-4 h-4 text-rose-500 fill-rose-500 transition-all" viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+          <svg class="hull-heart w-4 h-4 text-rose-500 fill-rose-500 transition-all" viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+        </div>
+
+        <div id="shield-badge" class="glass-cyan rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5 opacity-0 transition-all duration-200">
+          <svg class="w-3.5 h-3.5 text-cyan-300" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z"/></svg>
+          <span class="text-[10px] font-hud font-bold text-cyan-200">SHIELD</span>
+        </div>
+
+        <div id="combo-badge" class="glass-gold rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5 opacity-0 transition-all duration-200">
+          <span class="text-xs font-hud font-bold text-amber-300" id="hud-combo">x1</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Center Telemetry Pill -->
+    <div class="hidden md:flex flex-col items-center gap-2">
+      <div class="glass rounded-full px-5 py-1.5 flex items-center gap-4 text-xs font-hud tracking-widest text-slate-200/90">
+        <span>SPD <strong id="hud-speed" class="text-sky-300">260</strong> KTS</span>
+        <span class="w-1 h-1 rounded-full bg-white/30"></span>
+        <span>ALT <strong id="hud-alt" class="text-emerald-300">120</strong> M</span>
+        <span class="w-1 h-1 rounded-full bg-white/30"></span>
+        <span id="hud-mode" class="text-amber-300">AIR MOUSE</span>
+      </div>
+    </div>
+
+    <!-- Right Controls -->
+    <div class="flex items-center gap-2 pointer-events-auto">
+      <button id="btn-sky" title="Cycle Sky (Day / Sunset / Night)" class="glass rounded-xl px-3 py-2 text-[10px] font-hud tracking-wider text-amber-200 hover:bg-white/10 transition active:scale-95">
+        SUNSET
+      </button>
+      <button id="btn-mute" title="Mute / Unmute (M)" class="glass rounded-xl p-2 hover:bg-white/10 transition active:scale-95">
+        <svg id="icon-sound-on" class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5z"/>
+          <path stroke-linecap="round" stroke-linejoin="round" d="M15.54 8.46a5 5 0 010 7.07M19.07 4.93a10 10 0 010 14.14"/>
+        </svg>
+        <svg id="icon-sound-off" class="w-5 h-5 text-rose-400 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5z"/>
+          <path stroke-linecap="round" stroke-linejoin="round" d="M23 9l-6 6M17 9l6 6"/>
+        </svg>
+      </button>
+      <button id="btn-pause" title="Pause / Settings (P)" class="glass rounded-xl p-2 hover:bg-white/10 transition active:scale-95">
+        <svg id="icon-pause" class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M10 9v6m4-6v6"/>
+        </svg>
+        <svg id="icon-play" class="w-5 h-5 text-amber-300 hidden" fill="currentColor" viewBox="0 0 24 24">
+          <path d="M8 5v14l11-7z"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- Bottom Boost Energy Bar (Visible during play) -->
+  <div id="boost-hud" class="absolute inset-x-0 bottom-4 z-20 flex flex-col items-center pointer-events-none opacity-0 transition-opacity duration-300">
+    <div class="glass rounded-full px-4 py-1.5 flex items-center gap-3 w-[240px] sm:w-[300px]">
+      <span class="text-[10px] font-hud tracking-widest text-sky-300 whitespace-nowrap">BOOST</span>
+      <div class="flex-1 h-2.5 bg-slate-900/80 rounded-full overflow-hidden border border-white/10">
+        <div id="boost-bar" class="h-full w-full bg-gradient-to-r from-sky-400 via-cyan-300 to-amber-400 transition-all duration-75 rounded-full"></div>
+      </div>
+      <span id="boost-pct" class="text-[10px] font-hud text-slate-200 w-8 text-right">100%</span>
+    </div>
+    <div class="mt-1 text-[9px] font-hud tracking-[0.2em] text-slate-300/70">CLICK / SPACE / SHIFT FOR AFTERBURNER</div>
+  </div>
+
+  <!-- Start Screen Overlay -->
+  <div id="start-screen" class="absolute inset-0 z-30 flex flex-col items-center justify-center p-4 bg-gradient-to-b from-slate-950/30 via-slate-950/45 to-slate-950/75 backdrop-blur-[1px]">
+    <div class="text-center max-w-xl w-full">
+      <div class="inline-flex items-center gap-2 glass-gold rounded-full px-4 py-1 mb-4">
+        <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+        <span class="text-[11px] font-hud tracking-[0.22em] text-amber-200 uppercase">ESP32 Air Mouse Ready</span>
+      </div>
+
+      <h1 class="font-hud text-5xl sm:text-7xl font-black tracking-tight text-transparent bg-clip-text bg-gradient-to-b from-white via-amber-100 to-orange-400 drop-shadow-[0_6px_28px_rgba(251,146,60,0.4)]">
+        SKY RUNNER
+      </h1>
+      <p class="mt-2.5 text-slate-200/90 text-sm sm:text-base max-w-md mx-auto leading-relaxed">
+        Supersonic 3D urban flight. Thread golden rings, skim skyscrapers for near-miss combos, trigger plasma afterburners, and shield through sectors.
+      </p>
+
+      <div class="mt-7 flex flex-col items-center gap-4">
+        <button id="btn-start" class="btn-play font-hud font-bold tracking-[0.25em] text-base sm:text-lg px-12 py-4 rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 text-slate-950 hover:scale-105 active:scale-95 transition transform cursor-pointer">
+          PLAY
+        </button>
+
+        <!-- Quick Sky Selector on Start Screen -->
+        <div class="flex items-center gap-2 glass rounded-full p-1">
+          <button data-sky="day" class="sky-opt px-3.5 py-1 rounded-full text-[10px] font-hud tracking-wider text-slate-300 hover:text-white transition">DAY</button>
+          <button data-sky="sunset" class="sky-opt px-3.5 py-1 rounded-full text-[10px] font-hud tracking-wider bg-amber-500 text-slate-950 font-bold transition">SUNSET</button>
+          <button data-sky="night" class="sky-opt px-3.5 py-1 rounded-full text-[10px] font-hud tracking-wider text-slate-300 hover:text-white transition">NIGHT</button>
+        </div>
+
+        <div class="glass rounded-xl px-5 py-3 flex flex-wrap justify-center gap-x-5 gap-y-2 text-[11px] text-slate-200/85">
+          <span><strong class="text-amber-300 font-hud">TILT / MOUSE</strong> Steer</span>
+          <span><strong class="text-sky-300 font-hud">CLICK / SPACE</strong> Boost</span>
+          <span><strong class="text-amber-300 font-hud">P / ESC</strong> Settings</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pause & Flight Settings Overlay -->
+  <div id="pause-screen" class="absolute inset-0 z-30 hidden flex-col items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm">
+    <div class="glass rounded-3xl px-7 py-7 max-w-sm w-full">
+      <h2 class="font-hud text-2xl font-bold tracking-widest text-white text-center mb-5">PAUSED & SETTINGS</h2>
+
+      <div class="flex flex-col gap-4 mb-6">
+        <!-- ESP32 Air Mouse Sensitivity -->
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <span class="font-hud text-slate-300 tracking-wider">SENSITIVITY</span>
+            <span id="val-sens" class="font-hud text-amber-300">1.0x</span>
+          </div>
+          <input id="opt-sens" type="range" min="0.5" max="2.2" step="0.1" value="1.0" class="w-full cursor-pointer">
+        </div>
+
+        <!-- Invert Y-Axis Toggle -->
+        <label class="flex items-center justify-between cursor-pointer bg-white/5 rounded-xl px-3.5 py-2.5 border border-white/10">
+          <span class="text-xs font-hud tracking-wider text-slate-200">INVERT Y-AXIS</span>
+          <input id="opt-invert-y" type="checkbox" class="w-4 h-4 accent-amber-500 cursor-pointer">
+        </label>
+
+        <!-- Instant Crash Mode Toggle -->
+        <label class="flex items-center justify-between cursor-pointer bg-white/5 rounded-xl px-3.5 py-2.5 border border-white/10">
+          <span class="text-xs font-hud tracking-wider text-slate-200">INSTANT CRASH (1-HIT)</span>
+          <input id="opt-hardcore" type="checkbox" class="w-4 h-4 accent-rose-500 cursor-pointer">
+        </label>
+      </div>
+
+      <div class="flex flex-col gap-2.5">
+        <button id="btn-resume" class="w-full font-hud font-bold tracking-widest py-3 rounded-xl bg-amber-400 text-slate-950 hover:bg-amber-300 transition active:scale-95">
+          RESUME
+        </button>
+        <button id="btn-pause-restart" class="w-full font-hud font-semibold text-xs tracking-widest py-2.5 rounded-xl bg-white/10 text-white hover:bg-white/20 transition">
+          RESTART RUN
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Game Over Screen Overlay -->
+  <div id="gameover-screen" class="absolute inset-0 z-30 hidden flex-col items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm">
+    <div class="glass rounded-3xl p-7 sm:p-8 max-w-sm w-full text-center border border-rose-500/35">
+      <div class="text-xs font-hud tracking-[0.3em] text-rose-400 uppercase mb-1">Hull Breach</div>
+      <h2 class="font-hud text-3xl sm:text-4xl font-black text-white tracking-wider mb-5">CRASHED</h2>
+
+      <div class="grid grid-cols-2 gap-3 mb-6">
+        <div class="bg-white/5 rounded-xl p-3 border border-white/10">
+          <div class="text-[10px] font-hud uppercase tracking-widest text-slate-400">Score</div>
+          <div id="go-score" class="font-hud text-2xl font-bold text-white mt-1">0</div>
+        </div>
+        <div class="bg-white/5 rounded-xl p-3 border border-white/10">
+          <div class="text-[10px] font-hud uppercase tracking-widest text-slate-400">Best</div>
+          <div id="go-best" class="font-hud text-2xl font-bold text-amber-300 mt-1">0</div>
+        </div>
+        <div class="bg-white/5 rounded-xl p-2.5 border border-white/10">
+          <div class="text-[9px] font-hud uppercase tracking-widest text-slate-400">Rings</div>
+          <div id="go-rings" class="font-hud text-lg font-bold text-emerald-300">0</div>
+        </div>
+        <div class="bg-white/5 rounded-xl p-2.5 border border-white/10">
+          <div class="text-[9px] font-hud uppercase tracking-widest text-slate-400">Near Misses</div>
+          <div id="go-nearmiss" class="font-hud text-lg font-bold text-sky-300">0</div>
+        </div>
+      </div>
+
+      <button id="btn-restart" class="btn-play w-full font-hud font-bold tracking-[0.2em] text-sm sm:text-base py-3.5 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 hover:scale-[1.03] active:scale-95 transition transform cursor-pointer">
+        FLY AGAIN
+      </button>
+      <div class="mt-3 text-[11px] text-slate-400">Click anywhere or press <strong class="text-slate-200">SPACE</strong></div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  'use strict';
+
+  // =========================================================================
+  // 1. PROCEDURAL WEB AUDIO ENGINE (Jet Turbine, Afterburner, Chimes, Crash)
+  // =========================================================================
+  class SoundEngine {
+    constructor() {
+      this.ctx = null;
+      this.muted = false;
+      this.engineOsc = null;
+      this.engineOsc2 = null;
+      this.engineGain = null;
+      this.engineFilter = null;
+      this.initialized = false;
+    }
+
+    init() {
+      if (this.initialized) return;
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        this.ctx = new AudioCtx();
+
+        this.engineOsc = this.ctx.createOscillator();
+        this.engineOsc.type = 'sawtooth';
+        this.engineOsc.frequency.value = 64;
+
+        this.engineOsc2 = this.ctx.createOscillator();
+        this.engineOsc2.type = 'triangle';
+        this.engineOsc2.frequency.value = 128;
+
+        this.engineFilter = this.ctx.createBiquadFilter();
+        this.engineFilter.type = 'lowpass';
+        this.engineFilter.frequency.value = 260;
+
+        this.engineGain = this.ctx.createGain();
+        this.engineGain.gain.value = 0.0;
+
+        this.engineOsc.connect(this.engineFilter);
+        this.engineOsc2.connect(this.engineFilter);
+        this.engineFilter.connect(this.engineGain);
+        this.engineGain.connect(this.ctx.destination);
+        this.engineOsc.start();
+        this.engineOsc2.start();
+        this.initialized = true;
+      } catch (err) {
+        console.warn('Web Audio unavailable:', err);
+      }
+    }
+
+    resume() {
+      if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+    }
+
+    setMuted(mute) {
+      this.muted = mute;
+      if (this.engineGain && this.ctx) {
+        this.engineGain.gain.setTargetAtTime(mute ? 0 : 0.04, this.ctx.currentTime, 0.08);
+      }
+    }
+
+    updateEngine(speedRatio, bankAmount, isBoosting, active) {
+      if (!this.initialized || !this.engineOsc) return;
+      const now = this.ctx.currentTime;
+      const targetGain = (active && !this.muted)
+        ? (isBoosting ? 0.075 : 0.036 + speedRatio * 0.018)
+        : 0.0;
+      const targetFreq = 60 + speedRatio * 48 + Math.abs(bankAmount) * 16 + (isBoosting ? 36 : 0);
+      const targetCutoff = 220 + speedRatio * 340 + (isBoosting ? 650 : 0);
+
+      this.engineGain.gain.setTargetAtTime(targetGain, now, 0.08);
+      this.engineOsc.frequency.setTargetAtTime(targetFreq, now, 0.08);
+      this.engineOsc2.frequency.setTargetAtTime(targetFreq * 2.02, now, 0.08);
+      this.engineFilter.frequency.setTargetAtTime(targetCutoff, now, 0.08);
+    }
+
+    playTone(freqStart, freqEnd, duration, type = 'sine', vol = 0.14) {
+      if (!this.initialized || this.muted) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freqStart, now);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), now + duration);
+      gain.gain.setValueAtTime(vol, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + duration + 0.02);
+    }
+
+    playRingChime(combo = 1) {
+      const base = 440 + Math.min(combo, 5) * 65;
+      this.playTone(base, base * 1.5, 0.28, 'sine', 0.13);
+      setTimeout(() => this.playTone(base * 1.25, base * 1.8, 0.22, 'triangle', 0.09), 50);
+    }
+
+    playShieldPickup() {
+      this.playTone(320, 880, 0.35, 'sine', 0.14);
+      setTimeout(() => this.playTone(540, 1180, 0.3, 'triangle', 0.1), 80);
+    }
+
+    playShieldBreak() {
+      this.playTone(900, 140, 0.4, 'sawtooth', 0.2);
+      this.playWhoosh(0.18, 1200, 280);
+    }
+
+    playWhoosh(vol = 0.11, fStart = 950, fEnd = 220) {
+      if (!this.initialized || this.muted) return;
+      const now = this.ctx.currentTime;
+      const len = Math.floor(this.ctx.sampleRate * 0.2);
+      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = buf;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(fStart, now);
+      filter.frequency.exponentialRampToValueAtTime(fEnd, now + 0.19);
+      filter.Q.value = 1.5;
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(vol, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+
+      noise.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.ctx.destination);
+      noise.start(now);
+    }
+
+    playHit() {
+      this.playTone(180, 48, 0.32, 'sawtooth', 0.22);
+      this.playWhoosh(0.18, 520, 120);
+    }
+
+    playCrash() {
+      this.playTone(130, 24, 0.65, 'sawtooth', 0.3);
+      if (!this.initialized || this.muted) return;
+      const now = this.ctx.currentTime;
+      const len = Math.floor(this.ctx.sampleRate * 0.75);
+      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = buf;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 600;
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.35, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
+      noise.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.ctx.destination);
+      noise.start(now);
+    }
+  }
+
+  const audio = new SoundEngine();
+
+  // =========================================================================
+  // 2. THREE.JS SCENE, DYNAMIC SKY CYCLES & PROCEDURAL TEXTURES
+  // =========================================================================
+  const container = document.getElementById('canvas-container');
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.FogExp2(0x1a1c38, 0.0046);
+
+  const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.5, 520);
+  camera.position.set(0, 6.5, 19);
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.12;
+  container.appendChild(renderer.domElement);
+
+  const SKY_THEMES = {
+    day: {
+      label: 'DAY',
+      stops: ['#1e5fa8', '#4b9be0', '#87ceeb', '#bfe9ff', '#e0f4ff', '#d4ecff'],
+      fog: 0x8cc2e6,
+      sunColor: 0xfff8dc,
+      haloColor: 0xffffff,
+      sunOpacity: 0.3,
+      hemiTop: 0xffffff,
+      hemiBottom: 0x455a64,
+      hemiInt: 1.05,
+      dirColor: 0xfff3d6,
+      dirInt: 1.4,
+      cloudColor: 0xffffff,
+      cloudOpacity: 0.65
+    },
+    sunset: {
+      label: 'SUNSET',
+      stops: ['#070b1d', '#171d44', '#492b5e', '#b84a4f', '#f48c42', '#ffd27d'],
+      fog: 0x1a1c38,
+      sunColor: 0xffdf9a,
+      haloColor: 0xff7b39,
+      sunOpacity: 0.25,
+      hemiTop: 0xffb88c,
+      hemiBottom: 0x1e2547,
+      hemiInt: 0.85,
+      dirColor: 0xffd2a1,
+      dirInt: 1.55,
+      cloudColor: 0xffd7c2,
+      cloudOpacity: 0.45
+    },
+    night: {
+      label: 'NIGHT',
+      stops: ['#010208', '#05091a', '#0a122e', '#101d42', '#172554', '#0b1021'],
+      fog: 0x050918,
+      sunColor: 0xe2e8f0, // Moon
+      haloColor: 0x60a5fa,
+      sunOpacity: 0.16,
+      hemiTop: 0x3b82f6,
+      hemiBottom: 0x020617,
+      hemiInt: 0.5,
+      dirColor: 0x93c5fd,
+      dirInt: 0.8,
+      cloudColor: 0x334155,
+      cloudOpacity: 0.3
+    }
+  };
+
+  let currentSky = 'sunset';
+  const skyCanvas = document.createElement('canvas');
+  skyCanvas.width = 32;
+  skyCanvas.height = 512;
+  const skyCtx = skyCanvas.getContext('2d');
+  const skyTex = new THREE.CanvasTexture(skyCanvas);
+  const skyMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(430, 32, 24),
+    new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false })
+  );
+  scene.add(skyMesh);
+
+  const sunDisc = new THREE.Mesh(
+    new THREE.CircleGeometry(36, 32),
+    new THREE.MeshBasicMaterial({ color: 0xffdf9a, fog: false })
+  );
+  sunDisc.position.set(0, 28, -350);
+  scene.add(sunDisc);
+
+  const sunHalo = new THREE.Mesh(
+    new THREE.CircleGeometry(72, 32),
+    new THREE.MeshBasicMaterial({ color: 0xff7b39, transparent: true, opacity: 0.25, fog: false })
+  );
+  sunHalo.position.set(0, 28, -352);
+  scene.add(sunHalo);
+
+  const hemiLight = new THREE.HemisphereLight(0xffb88c, 0x1e2547, 0.85);
+  scene.add(hemiLight);
+
+  const sunLight = new THREE.DirectionalLight(0xffd2a1, 1.55);
+  sunLight.position.set(25, 45, -120);
+  sunLight.castShadow = true;
+  scene.add(sunLight);
+
+  const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.65);
+  rimLight.position.set(-20, 15, 40);
+  scene.add(rimLight);
+
+  const cloudMat = new THREE.MeshStandardMaterial({
+    color: 0xffd7c2,
+    roughness: 1,
+    metalness: 0,
+    transparent: true,
+    opacity: 0.45
+  });
+
+  function applySkyTheme(themeKey) {
+    currentSky = themeKey;
+    const t = SKY_THEMES[themeKey];
+    const grad = skyCtx.createLinearGradient(0, 0, 0, 512);
+    t.stops.forEach((c, idx) => grad.addColorStop(idx / (t.stops.length - 1), c));
+    skyCtx.fillStyle = grad;
+    skyCtx.fillRect(0, 0, 32, 512);
+    skyTex.needsUpdate = true;
+
+    scene.fog.color.setHex(t.fog);
+    sunDisc.material.color.setHex(t.sunColor);
+    sunHalo.material.color.setHex(t.haloColor);
+    sunHalo.material.opacity = t.sunOpacity;
+    hemiLight.color.setHex(t.hemiTop);
+    hemiLight.groundColor.setHex(t.hemiBottom);
+    hemiLight.intensity = t.hemiInt;
+    sunLight.color.setHex(t.dirColor);
+    sunLight.intensity = t.dirInt;
+    cloudMat.color.setHex(t.cloudColor);
+    cloudMat.opacity = t.cloudOpacity;
+
+    document.getElementById('btn-sky').textContent = t.label;
+    document.querySelectorAll('.sky-opt').forEach(btn => {
+      const active = btn.dataset.sky === themeKey;
+      btn.className = active
+        ? 'sky-opt px-3.5 py-1 rounded-full text-[10px] font-hud tracking-wider bg-amber-500 text-slate-950 font-bold transition'
+        : 'sky-opt px-3.5 py-1 rounded-full text-[10px] font-hud tracking-wider text-slate-300 hover:text-white transition';
+    });
+  }
+  applySkyTheme('sunset');
+
+  // Street-level Ground Grid + Moving Car Lights
+  function createGround() {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#0c1222';
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.strokeStyle = 'rgba(255, 165, 90, 0.14)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i <= 256; i += 32) {
+      ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 256); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(256, i); ctx.stroke();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(30, 60);
+
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(420, 660),
+      new THREE.MeshStandardMaterial({ map: tex, roughness: 0.92, metalness: 0.08 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.set(0, -22, -180);
+    ground.receiveShadow = true;
+    scene.add(ground);
+    return tex;
+  }
+  const groundTexture = createGround();
+
+  // Moving street traffic streaks (headlights & taillights)
+  const trafficLights = [];
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+  const tailMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e });
+  const carGeo = new THREE.BoxGeometry(0.55, 0.25, 2.8);
+  for (let i = 0; i < 42; i++) {
+    const isForward = Math.random() > 0.5;
+    const m = new THREE.Mesh(carGeo, isForward ? tailMat : headMat);
+    m.position.set((Math.random() - 0.5) * 90, -21.7, -Math.random() * 340);
+    m.userData = { speed: isForward ? 18 + Math.random() * 14 : -(20 + Math.random() * 16) };
+    scene.add(m);
+    trafficLights.push(m);
+  }
+
+  // Procedural Skyscraper Window Textures
+  function createBuildingTexture(variant) {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 512;
+    const ctx = c.getContext('2d');
+    const palettes = [
+      { wall: '#161b2e', winLit: '#ffe29c', winDim: '#24324d', winAlt: '#8ec5ff' },
+      { wall: '#1e2436', winLit: '#ffd180', winDim: '#28364e', winAlt: '#ffc3a0' },
+      { wall: '#111a26', winLit: '#b6e6ff', winDim: '#1e3042', winAlt: '#fff3c4' }
+    ];
+    const p = palettes[variant % palettes.length];
+    ctx.fillStyle = p.wall;
+    ctx.fillRect(0, 0, 256, 512);
+
+    const cols = 8, rows = 28, padX = 6, padY = 5;
+    const w = (256 - padX * (cols + 1)) / cols;
+    const h = (512 - padY * (rows + 1)) / rows;
+    for (let r = 0; r < rows; r++) {
+      for (let col = 0; col < cols; col++) {
+        const rand = Math.random();
+        ctx.fillStyle = rand > 0.85 ? p.winAlt : (rand > 0.58 ? p.winLit : p.winDim);
+        ctx.fillRect(padX + col * (w + padX), padY + r * (h + padY), w, h);
+      }
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    return tex;
+  }
+  const buildingTextures = [createBuildingTexture(0), createBuildingTexture(1), createBuildingTexture(2)];
+
+  // =========================================================================
+  // 3. DETAILED 3D AEROPLANE (Ailerons, Twin Tails, Nav Lights, Shield, Contrails)
+  // =========================================================================
+  function createAeroplane() {
+    const plane = new THREE.Group();
+
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xeef2f7, metalness: 0.68, roughness: 0.24 });
+    const accentMat = new THREE.MeshStandardMaterial({ color: 0xf97316, metalness: 0.5, roughness: 0.32 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.72, roughness: 0.38 });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x082f49,
+      metalness: 0.92,
+      roughness: 0.08,
+      transparent: true,
+      opacity: 0.9
+    });
+
+    // Sleek Fuselage
+    const fuselage = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.38, 4.8, 16), bodyMat);
+    fuselage.rotation.x = Math.PI / 2;
+    fuselage.castShadow = true;
+    plane.add(fuselage);
+
+    // Nose cone & pitot probe
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.46, 1.9, 16), accentMat);
+    nose.rotation.x = -Math.PI / 2;
+    nose.position.z = -3.35;
+    plane.add(nose);
+
+    const probe = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.03, 0.85, 6), darkMat);
+    probe.rotation.x = -Math.PI / 2;
+    probe.position.z = -4.55;
+    plane.add(probe);
+
+    // Tail cone
+    const tailCone = new THREE.Mesh(new THREE.ConeGeometry(0.38, 1.5, 16), darkMat);
+    tailCone.rotation.x = Math.PI / 2;
+    tailCone.position.z = 3.15;
+    plane.add(tailCone);
+
+    // Bubble Cockpit Canopy
+    const canopy = new THREE.Mesh(new THREE.SphereGeometry(0.44, 16, 12), glassMat);
+    canopy.scale.set(0.86, 0.76, 2.5);
+    canopy.position.set(0, 0.4, -1.3);
+    plane.add(canopy);
+
+    // Main Swept Wings
+    const wingShape = new THREE.Shape();
+    wingShape.moveTo(0, 0);
+    wingShape.lineTo(3.9, -1.55);
+    wingShape.lineTo(3.9, -2.15);
+    wingShape.lineTo(0, -1.3);
+    wingShape.closePath();
+    const wingGeo = new THREE.ExtrudeGeometry(wingShape, {
+      depth: 0.12, bevelEnabled: true, bevelSize: 0.03, bevelThickness: 0.03, bevelSegments: 2
+    });
+    wingGeo.rotateX(Math.PI / 2);
+
+    const rWing = new THREE.Mesh(wingGeo, bodyMat);
+    rWing.position.set(0.32, 0.05, 0.15);
+    rWing.castShadow = true;
+    plane.add(rWing);
+
+    const lWing = new THREE.Mesh(wingGeo, bodyMat);
+    lWing.scale.x = -1;
+    lWing.position.set(-0.32, 0.05, 0.15);
+    lWing.castShadow = true;
+    plane.add(lWing);
+
+    // Animated Ailerons / Flaps
+    const aileronGeo = new THREE.BoxGeometry(1.4, 0.06, 0.28);
+    const lAileron = new THREE.Mesh(aileronGeo, accentMat);
+    lAileron.position.set(-2.6, 0.02, 1.92);
+    plane.add(lAileron);
+    const rAileron = new THREE.Mesh(aileronGeo, accentMat);
+    rAileron.position.set(2.6, 0.02, 1.92);
+    plane.add(rAileron);
+
+    // Horizontal Tailplanes
+    const hTail = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.09, 0.72), bodyMat);
+    hTail.position.set(0, 0.08, 2.45);
+    plane.add(hTail);
+
+    // Twin Canted Vertical Stabilizers (Fighter-Jet Pro Look)
+    const vTailShape = new THREE.Shape();
+    vTailShape.moveTo(0, 0);
+    vTailShape.lineTo(1.25, 0);
+    vTailShape.lineTo(0.88, 1.5);
+    vTailShape.lineTo(0.38, 1.5);
+    vTailShape.closePath();
+    const vTailGeo = new THREE.ExtrudeGeometry(vTailShape, { depth: 0.07, bevelEnabled: false });
+    vTailGeo.rotateY(Math.PI / 2);
+
+    const vTailL = new THREE.Mesh(vTailGeo, accentMat);
+    vTailL.position.set(-0.78, 0.18, 1.65);
+    vTailL.rotation.z = 0.26;
+    plane.add(vTailL);
+
+    const vTailR = new THREE.Mesh(vTailGeo, accentMat);
+    vTailR.position.set(0.72, 0.18, 1.65);
+    vTailR.rotation.z = -0.26;
+    plane.add(vTailR);
+
+    // Navigation Lights (Red Port, Green Starboard, White Tail Strobe)
+    const leftNav = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 8), new THREE.MeshBasicMaterial({ color: 0xff2e4c }));
+    leftNav.position.set(-4.22, 0.05, 2.15);
+    plane.add(leftNav);
+    const rightNav = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 8), new THREE.MeshBasicMaterial({ color: 0x00ff88 }));
+    rightNav.position.set(4.22, 0.05, 2.15);
+    plane.add(rightNav);
+    const strobeMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const tailStrobe = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), strobeMat);
+    tailStrobe.position.set(0, 0.25, 3.8);
+    plane.add(tailStrobe);
+
+    // Dual Jet Engine Nacelles
+    const engGeo = new THREE.CylinderGeometry(0.25, 0.22, 1.7, 14);
+    engGeo.rotateX(Math.PI / 2);
+    const lEng = new THREE.Mesh(engGeo, darkMat);
+    lEng.position.set(-1.35, -0.22, 1.0);
+    plane.add(lEng);
+    const rEng = new THREE.Mesh(engGeo, darkMat);
+    rEng.position.set(1.35, -0.22, 1.0);
+    plane.add(rEng);
+
+    // Afterburner Plasma Flames (Outer Blue-Cyan + Inner Hot Orange Core)
+    const flameMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85 });
+    const coreMat = new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.9 });
+    const flameGeo = new THREE.ConeGeometry(0.22, 1.8, 12);
+    flameGeo.rotateX(Math.PI / 2);
+    const coreGeo = new THREE.ConeGeometry(0.12, 1.1, 10);
+    coreGeo.rotateX(Math.PI / 2);
+
+    const lFlame = new THREE.Mesh(flameGeo, flameMat);
+    lFlame.position.set(-1.35, -0.22, 2.45);
+    plane.add(lFlame);
+    const rFlame = new THREE.Mesh(flameGeo, flameMat);
+    rFlame.position.set(1.35, -0.22, 2.45);
+    plane.add(rFlame);
+
+    const lCore = new THREE.Mesh(coreGeo, coreMat);
+    lCore.position.set(-1.35, -0.22, 2.15);
+    plane.add(lCore);
+    const rCore = new THREE.Mesh(coreGeo, coreMat);
+    rCore.position.set(1.35, -0.22, 2.15);
+    plane.add(rCore);
+
+    // Active Energy Shield Bubble around Plane
+    const shieldBubble = new THREE.Mesh(
+      new THREE.SphereGeometry(4.6, 20, 16),
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.22,
+        wireframe: true
+      })
+    );
+    shieldBubble.visible = false;
+    plane.add(shieldBubble);
+
+    plane.userData = {
+      lAileron, rAileron, lFlame, rFlame, lCore, rCore,
+      flameMat, coreMat, strobeMat, shieldBubble
+    };
+    return plane;
+  }
+
+  const playerPlane = createAeroplane();
+  playerPlane.position.set(0, 4, 0);
+  scene.add(playerPlane);
+
+  // Wingtip Vortex Contrail Ribbons
+  const contrails = [];
+  const contrailMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.45 });
+  const contrailGeo = new THREE.BoxGeometry(0.08, 0.08, 0.9);
+  function spawnContrail() {
+    [-4.2, 4.2].forEach(sideX => {
+      const puff = new THREE.Mesh(contrailGeo, contrailMat.clone());
+      const worldPos = new THREE.Vector3(sideX, 0.05, 2.15).applyMatrix4(playerPlane.matrixWorld);
+      puff.position.copy(worldPos);
+      puff.userData = { life: 1.0 };
+      scene.add(puff);
+      contrails.push(puff);
+    });
+  }
+
+  // Shock-diamond boost rings
+  const shockRings = [];
+  function spawnShockDiamond() {
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.42, 0.06, 8, 20),
+      new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.85 })
+    );
+    const pos = playerPlane.position.clone();
+    pos.z += 2.6;
+    ring.position.copy(pos);
+    ring.userData = { life: 1.0 };
+    scene.add(ring);
+    shockRings.push(ring);
+  }
+
+  // =========================================================================
+  // 4. CLOUDS, BUILDINGS, RINGS, SHIELD ORBS & PARTICLES
+  // =========================================================================
+  const clouds = [];
+  function spawnCloud(zPos) {
+    const g = new THREE.Group();
+    const puffs = 3 + Math.floor(Math.random() * 3);
+    for (let i = 0; i < puffs; i++) {
+      const s = 3.5 + Math.random() * 5;
+      const p = new THREE.Mesh(new THREE.DodecahedronGeometry(s, 1), cloudMat);
+      p.position.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 2.5, (Math.random() - 0.5) * 6);
+      p.scale.y = 0.45;
+      g.add(p);
+    }
+    g.position.set((Math.random() - 0.5) * 185, 25 + Math.random() * 24, zPos);
+    scene.add(g);
+    clouds.push(g);
+  }
+  for (let i = 0; i < 16; i++) spawnCloud(-Math.random() * 360);
+
+  const buildings = [];
+  const rings = [];
+  const shields = [];
+  const particles = [];
+  const beaconMat = new THREE.MeshBasicMaterial({ color: 0xff2b2b });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x1a202c, roughness: 0.8 });
+
+  function createBuildingMesh(width, height, depth, x, z) {
+    const group = new THREE.Group();
+    const tex = buildingTextures[Math.floor(Math.random() * buildingTextures.length)];
+    const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35, metalness: 0.48 });
+
+    const body = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), mat);
+    body.position.y = height / 2 - 22;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    group.add(body);
+
+    const roofY = height - 22;
+    // AC Unit / Water Tower detail
+    if (Math.random() > 0.3) {
+      const ac = new THREE.Mesh(new THREE.BoxGeometry(width * 0.34, 1.9, depth * 0.34), roofMat);
+      ac.position.set((Math.random() - 0.5) * width * 0.3, roofY + 0.95, (Math.random() - 0.5) * depth * 0.3);
+      group.add(ac);
+    }
+    // Antenna spire + blinking warning beacon
+    let beacon = null;
+    if (Math.random() > 0.4) {
+      const spireH = 4 + Math.random() * 7;
+      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.24, spireH, 6), roofMat);
+      spire.position.set(0, roofY + spireH / 2, 0);
+      group.add(spire);
+      beacon = new THREE.Mesh(new THREE.SphereGeometry(0.42, 8, 8), beaconMat);
+      beacon.position.set(0, roofY + spireH, 0);
+      group.add(beacon);
+    }
+
+    group.position.set(x, 0, z);
+    group.userData = { width, height, depth, topY: roofY, nearMissed: false, beacon };
+    scene.add(group);
+    return group;
+  }
+
+  function spawnSkyscraperRow(zPos) {
+    // Side framing skyline
+    buildings.push(createBuildingMesh(14 + Math.random() * 6, 30 + Math.random() * 44, 14 + Math.random() * 6, -42 - Math.random() * 20, zPos));
+    buildings.push(createBuildingMesh(14 + Math.random() * 6, 30 + Math.random() * 44, 14 + Math.random() * 6, 42 + Math.random() * 20, zPos));
+
+    const lanePositions = [-22, -7, 8, 23];
+    const laneCount = Math.random() > 0.4 ? 2 : 1;
+    const used = [];
+    for (let i = 0; i < laneCount; i++) {
+      let idx = Math.floor(Math.random() * lanePositions.length);
+      while (used.includes(idx)) idx = Math.floor(Math.random() * lanePositions.length);
+      used.push(idx);
+      const bx = lanePositions[idx] + (Math.random() - 0.5) * 4;
+      const bw = 9 + Math.random() * 4;
+      const bd = 9 + Math.random() * 4;
+      const bh = 22 + Math.random() * 22;
+      buildings.push(createBuildingMesh(bw, bh, bd, bx, zPos + (Math.random() - 0.5) * 10));
+    }
+
+    const openIndices = [0, 1, 2, 3].filter(idx => !used.includes(idx));
+    const rx = openIndices.length > 0 ? lanePositions[openIndices[Math.floor(Math.random() * openIndices.length)]] : 0;
+    const ry = 2 + Math.random() * 13;
+
+    // Spawn Golden Boost Ring
+    if (Math.random() > 0.28) {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(3.5, 0.3, 12, 32),
+        new THREE.MeshStandardMaterial({
+          color: 0xfbbf24, emissive: 0xf59e0b, emissiveIntensity: 0.95, metalness: 0.6, roughness: 0.18
+        })
+      );
+      ring.position.set(rx, ry, zPos - 4);
+      ring.userData = { collected: false, radius: 4.0 };
+      scene.add(ring);
+      rings.push(ring);
+    } else if (!hasShield && Math.random() > 0.65) {
+      // Spawn Energy Shield Power-Up Orb
+      const orb = new THREE.Mesh(
+        new THREE.OctahedronGeometry(1.7, 1),
+        new THREE.MeshStandardMaterial({
+          color: 0x38bdf8, emissive: 0x0ea5e9, emissiveIntensity: 1.0, transparent: true, opacity: 0.88
+        })
+      );
+      orb.position.set(rx, ry, zPos - 4);
+      orb.userData = { collected: false };
+      scene.add(orb);
+      shields.push(orb);
+    }
+  }
+
+  function spawnExplosion(pos, colorHex = 0xff7b00, count = 48) {
+    for (let i = 0; i < count; i++) {
+      const p = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(0.32 + Math.random() * 0.5, 0),
+        new THREE.MeshBasicMaterial({
+          color: Math.random() > 0.35 ? colorHex : (colorHex === 0x38bdf8 ? 0xe0f2fe : 0xffd000),
+          transparent: true,
+          opacity: 1
+        })
+      );
+      p.position.copy(pos);
+      p.userData = {
+        vel: new THREE.Vector3((Math.random() - 0.5) * 30, (Math.random() - 0.3) * 24, (Math.random() - 0.5) * 30),
+        life: 1.0,
+        decay: 0.7 + Math.random() * 0.8
+      };
+      scene.add(p);
+      particles.push(p);
+    }
+  }
+
+  // =========================================================================
+  // 5. GAME STATE, CONTROLS & SETTINGS
+  // =========================================================================
+  const STATE = { MENU: 0, PLAYING: 1, PAUSED: 2, GAMEOVER: 3 };
+  let gameState = STATE.MENU;
+
+  let score = 0;
+  let bestScore = parseInt(localStorage.getItem('sky_runner_pro_best') || '0', 10);
+  let ringsCleared = 0;
+  let nearMisses = 0;
+  let combo = 1;
+  let lives = 3;
+  let hasShield = false;
+  let invulnTimer = 0;
+  let boostEnergy = 100;
+  let isBoosting = false;
+  let boostHeld = false;
+  let baseSpeed = 68;
+  let currentSpeed = 68;
+  let sector = 1;
+  let shakeIntensity = 0;
+  let spawnTimer = 0;
+  let trailTimer = 0;
+  let shockTimer = 0;
+  let elapsed = 0;
+
+  // User Settings
+  let sensitivity = 1.0;
+  let invertY = false;
+  let hardcoreMode = false;
+
+  let rawMouseX = 0;
+  let rawMouseY = 0;
+  const planeBounds = { x: 26, yMin: -6, yMax: 18 };
+  const keys = {};
+
+  // UI Refs
+  const hudEl = document.getElementById('hud');
+  const boostHudEl = document.getElementById('boost-hud');
+  const scoreEl = document.getElementById('hud-score');
+  const bestEl = document.getElementById('hud-best');
+  const sectorEl = document.getElementById('hud-sector');
+  const speedEl = document.getElementById('hud-speed');
+  const altEl = document.getElementById('hud-alt');
+  const comboEl = document.getElementById('hud-combo');
+  const comboBadge = document.getElementById('combo-badge');
+  const shieldBadge = document.getElementById('shield-badge');
+  const boostBar = document.getElementById('boost-bar');
+  const boostPct = document.getElementById('boost-pct');
+  const speedLines = document.getElementById('speed-lines');
+  const modeEl = document.getElementById('hud-mode');
+  const heartEls = document.querySelectorAll('.hull-heart');
+  const popupContainer = document.getElementById('popup-container');
+
+  const startScreen = document.getElementById('start-screen');
+  const pauseScreen = document.getElementById('pause-screen');
+  const gameOverScreen = document.getElementById('gameover-screen');
+
+  bestEl.textContent = bestScore;
+
+  function showPopup(text, colorClass = 'text-amber-300') {
+    const el = document.createElement('div');
+    el.className = `popup-anim absolute left-1/2 top-1/3 font-hud font-black text-lg sm:text-2xl tracking-widest drop-shadow-[0_4px_12px_rgba(0,0,0,0.85)] ${colorClass}`;
+    el.textContent = text;
+    popupContainer.appendChild(el);
+    setTimeout(() => el.remove(), 1150);
+  }
+
+  // Controls
+  window.addEventListener('mousemove', (e) => {
+    rawMouseX = (e.clientX / window.innerWidth) * 2 - 1;
+    rawMouseY = -((e.clientY / window.innerHeight) * 2 - 1);
+    modeEl.textContent = 'AIR MOUSE';
+  });
+
+  window.addEventListener('mousedown', (e) => {
+    if (gameState === STATE.PLAYING && e.button === 0 && e.target.tagName === 'CANVAS') {
+      boostHeld = true;
+    }
+  });
+  window.addEventListener('mouseup', () => { boostHeld = false; });
+
+  window.addEventListener('touchmove', (e) => {
+    if (e.touches.length > 0) {
+      rawMouseX = (e.touches[0].clientX / window.innerWidth) * 2 - 1;
+      rawMouseY = -((e.touches[0].clientY / window.innerHeight) * 2 - 1);
+      modeEl.textContent = 'TOUCH';
+    }
+  }, { passive: true });
+  window.addEventListener('touchstart', (e) => {
+    if (gameState === STATE.PLAYING && e.target.tagName === 'CANVAS') boostHeld = true;
+  }, { passive: true });
+  window.addEventListener('touchend', () => { boostHeld = false; });
+
+  window.addEventListener('keydown', (e) => {
+    keys[e.code] = true;
+    if (e.code === 'Space') {
+      if (gameState === STATE.GAMEOVER || gameState === STATE.MENU) startGame();
+      else if (gameState === STATE.PLAYING) boostHeld = true;
+    } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+      if (gameState === STATE.PLAYING) boostHeld = true;
+    } else if (e.code === 'KeyP' || e.code === 'Escape') {
+      if (gameState === STATE.PLAYING || gameState === STATE.PAUSED) togglePause();
+    } else if (e.code === 'KeyM') {
+      toggleMute();
+    }
+  });
+  window.addEventListener('keyup', (e) => {
+    keys[e.code] = false;
+    if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') boostHeld = false;
+  });
+
+  // UI Listeners
+  function toggleMute() {
+    audio.init();
+    audio.setMuted(!audio.muted);
+    document.getElementById('icon-sound-on').classList.toggle('hidden', audio.muted);
+    document.getElementById('icon-sound-off').classList.toggle('hidden', !audio.muted);
+  }
+
+  function togglePause() {
+    if (gameState === STATE.PLAYING) {
+      gameState = STATE.PAUSED;
+      boostHeld = false;
+      pauseScreen.classList.remove('hidden');
+      pauseScreen.classList.add('flex');
+      document.getElementById('icon-pause').classList.add('hidden');
+      document.getElementById('icon-play').classList.remove('hidden');
+    } else if (gameState === STATE.PAUSED) {
+      gameState = STATE.PLAYING;
+      pauseScreen.classList.add('hidden');
+      pauseScreen.classList.remove('flex');
+      document.getElementById('icon-pause').classList.remove('hidden');
+      document.getElementById('icon-play').classList.add('hidden');
+    }
+  }
+
+  document.getElementById('btn-mute').addEventListener('click', toggleMute);
+  document.getElementById('btn-pause').addEventListener('click', togglePause);
+  document.getElementById('btn-resume').addEventListener('click', togglePause);
+  document.getElementById('btn-pause-restart').addEventListener('click', startGame);
+  document.getElementById('btn-start').addEventListener('click', startGame);
+  document.getElementById('btn-restart').addEventListener('click', startGame);
+  document.getElementById('btn-sky').addEventListener('click', () => {
+    const order = ['day', 'sunset', 'night'];
+    applySkyTheme(order[(order.indexOf(currentSky) + 1) % order.length]);
+  });
+  document.querySelectorAll('.sky-opt').forEach(btn => {
+    btn.addEventListener('click', () => applySkyTheme(btn.dataset.sky));
+  });
+
+  document.getElementById('opt-sens').addEventListener('input', (e) => {
+    sensitivity = parseFloat(e.target.value);
+    document.getElementById('val-sens').textContent = `${sensitivity.toFixed(1)}x`;
+  });
+  document.getElementById('opt-invert-y').addEventListener('change', (e) => { invertY = e.target.checked; });
+  document.getElementById('opt-hardcore').addEventListener('change', (e) => { hardcoreMode = e.target.checked; });
+
+  gameOverScreen.addEventListener('click', (e) => {
+    if (gameState === STATE.GAMEOVER && e.target.id !== 'btn-restart') startGame();
+  });
+
+  function clearWorld() {
+    [buildings, rings, shields, particles, contrails, shockRings].forEach(arr => {
+      arr.forEach(obj => scene.remove(obj));
+      arr.length = 0;
+    });
+  }
+
+  function updateHearts() {
+    heartEls.forEach((h, i) => {
+      h.style.opacity = i < lives ? '1' : '0.18';
+      h.style.transform = i < lives ? 'scale(1)' : 'scale(0.85)';
+    });
+  }
+
+  function startGame() {
+    audio.init();
+    audio.resume();
+    clearWorld();
+
+    score = 0;
+    ringsCleared = 0;
+    nearMisses = 0;
+    combo = 1;
+    lives = hardcoreMode ? 1 : 3;
+    hasShield = false;
+    invulnTimer = 0;
+    boostEnergy = 100;
+    isBoosting = false;
+    boostHeld = false;
+    sector = 1;
+    baseSpeed = 68;
+    currentSpeed = 68;
+    shakeIntensity = 0;
+    spawnTimer = 0;
+
+    playerPlane.visible = true;
+    playerPlane.position.set(0, 4, 0);
+    playerPlane.rotation.set(0, 0, 0);
+    playerPlane.userData.shieldBubble.visible = false;
+    camera.position.set(0, 6.5, 19);
+    camera.fov = 62;
+    camera.updateProjectionMatrix();
+
+    for (let z = -80; z >= -340; z -= 42) spawnSkyscraperRow(z);
+
+    gameState = STATE.PLAYING;
+    startScreen.classList.add('hidden');
+    pauseScreen.classList.add('hidden');
+    pauseScreen.classList.remove('flex');
+    gameOverScreen.classList.add('hidden');
+    gameOverScreen.classList.remove('flex');
+    hudEl.classList.remove('opacity-0');
+    boostHudEl.classList.remove('opacity-0');
+    document.getElementById('icon-pause').classList.remove('hidden');
+    document.getElementById('icon-play').classList.add('hidden');
+    updateHearts();
+    updateHUD();
+  }
+
+  function handleCollision(b) {
+    if (invulnTimer > 0) return;
+
+    if (hasShield) {
+      hasShield = false;
+      playerPlane.userData.shieldBubble.visible = false;
+      invulnTimer = 1.6;
+      shakeIntensity = 1.0;
+      audio.playShieldBreak();
+      spawnExplosion(playerPlane.position, 0x38bdf8, 36);
+      showPopup('SHIELD SHATTERED!', 'text-cyan-300');
+      updateHUD();
+      return;
+    }
+
+    lives--;
+    updateHearts();
+    if (lives <= 0) {
+      triggerCrash();
+    } else {
+      combo = 1;
+      invulnTimer = 2.0;
+      shakeIntensity = 1.3;
+      audio.playHit();
+      spawnExplosion(playerPlane.position, 0xf97316, 26);
+      showPopup(`HULL DAMAGE (${lives} LEFT)`, 'text-rose-400');
+      updateHUD();
+    }
+  }
+
+  function triggerCrash() {
+    gameState = STATE.GAMEOVER;
+    boostHeld = false;
+    isBoosting = false;
+    speedLines.style.opacity = '0';
+    audio.playCrash();
+    shakeIntensity = 2.0;
+    spawnExplosion(playerPlane.position, 0xff7b00, 65);
+    playerPlane.visible = false;
+
+    if (score > bestScore) {
+      bestScore = Math.floor(score);
+      localStorage.setItem('sky_runner_pro_best', bestScore.toString());
+    }
+
+    document.getElementById('go-score').textContent = Math.floor(score);
+    document.getElementById('go-best').textContent = Math.floor(bestScore);
+    document.getElementById('go-rings').textContent = ringsCleared;
+    document.getElementById('go-nearmiss').textContent = nearMisses;
+
+    setTimeout(() => {
+      if (gameState === STATE.GAMEOVER) {
+        gameOverScreen.classList.remove('hidden');
+        gameOverScreen.classList.add('flex');
+      }
+    }, 680);
+  }
+
+  function updateHUD() {
+    scoreEl.textContent = Math.floor(score);
+    bestEl.textContent = Math.floor(bestScore);
+    sectorEl.textContent = `SEC ${sector}`;
+    speedEl.textContent = Math.floor(currentSpeed * 3.8);
+    altEl.textContent = Math.max(0, Math.floor((playerPlane.position.y + 18) * 6));
+    boostBar.style.width = `${boostEnergy}%`;
+    boostPct.textContent = `${Math.floor(boostEnergy)}%`;
+    comboBadge.classList.toggle('opacity-0', combo <= 1);
+    comboEl.textContent = `x${combo}`;
+    shieldBadge.classList.toggle('opacity-0', !hasShield);
+  }
+
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  // =========================================================================
+  // 6. MAIN ANIMATION LOOP
+  // =========================================================================
+  let lastTime = performance.now();
+
+  function animate(now) {
+    requestAnimationFrame(animate);
+    const dt = Math.min((now - lastTime) / 1000, 0.05);
+    lastTime = now;
+    elapsed += dt;
+
+    // Blinking white tail strobe & red rooftop aviation beacons
+    const strobeOn = (elapsed % 1.1) < 0.1;
+    playerPlane.userData.strobeMat.color.setHex(strobeOn ? 0xffffff : 0x334155);
+    beaconMat.color.setHex((elapsed % 1.4) < 0.25 ? 0xff2b2b : 0x550000);
+
+    // Move street-level glowing traffic
+    trafficLights.forEach(car => {
+      car.position.z += (car.userData.speed + (gameState === STATE.PLAYING ? currentSpeed * 0.55 : 22)) * dt;
+      if (car.position.z > 40) car.position.z = -320 - Math.random() * 40;
+      if (car.position.z < -360) car.position.z = 35;
+    });
+
+    // Live animated flyover on Start Screen
+    if (gameState === STATE.MENU) {
+      playerPlane.position.y = 4.5 + Math.sin(elapsed * 1.4) * 1.0;
+      playerPlane.position.x = Math.sin(elapsed * 0.65) * 3.0;
+      playerPlane.rotation.z = -Math.cos(elapsed * 0.65) * 0.28;
+      playerPlane.rotation.x = Math.cos(elapsed * 1.4) * 0.06;
+      groundTexture.offset.y -= dt * 0.45;
+      clouds.forEach(c => {
+        c.position.z += 12 * dt;
+        if (c.position.z > 40) c.position.z = -340;
+      });
+      camera.position.set(Math.sin(elapsed * 0.28) * 2.0, 7.5, 19);
+      camera.lookAt(0, 3, -20);
+      audio.updateEngine(0, 0, false, false);
+      renderer.render(scene, camera);
+      return;
+    }
+
+    if (gameState === STATE.PAUSED) {
+      audio.updateEngine(0, 0, false, false);
+      renderer.render(scene, camera);
+      return;
+    }
+
+    // Update particles, contrails & shock diamonds
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.position.addScaledVector(p.userData.vel, dt);
+      p.userData.vel.y -= 18 * dt;
+      p.userData.life -= p.userData.decay * dt;
+      p.material.opacity = Math.max(0, p.userData.life);
+      if (p.userData.life <= 0) { scene.remove(p); particles.splice(i, 1); }
+    }
+    for (let i = contrails.length - 1; i >= 0; i--) {
+      const c = contrails[i];
+      c.position.z += currentSpeed * dt;
+      c.userData.life -= dt * 1.9;
+      c.material.opacity = Math.max(0, c.userData.life * 0.42);
+      if (c.userData.life <= 0) { scene.remove(c); contrails.splice(i, 1); }
+    }
+    for (let i = shockRings.length - 1; i >= 0; i--) {
+      const s = shockRings[i];
+      s.position.z += currentSpeed * 0.45 * dt;
+      s.scale.multiplyScalar(1 + dt * 5.2);
+      s.userData.life -= dt * 2.4;
+      s.material.opacity = Math.max(0, s.userData.life * 0.85);
+      if (s.userData.life <= 0) { scene.remove(s); shockRings.splice(i, 1); }
+    }
+
+    if (gameState === STATE.GAMEOVER) {
+      camera.position.z += (28 - camera.position.z) * dt * 1.5;
+      camera.position.y += (14 - camera.position.y) * dt * 1.5;
+      if (shakeIntensity > 0) {
+        camera.position.x += (Math.random() - 0.5) * shakeIntensity;
+        camera.position.y += (Math.random() - 0.5) * shakeIntensity;
+        shakeIntensity *= 0.9;
+      }
+      camera.lookAt(0, 2, -10);
+      audio.updateEngine(0, 0, false, false);
+      renderer.render(scene, camera);
+      return;
+    }
+
+    // --- ACTIVE GAMEPLAY ---
+    const kbSpeed = 1.6 * dt;
+    if (keys['ArrowLeft'] || keys['KeyA']) { rawMouseX = Math.max(-1, rawMouseX - kbSpeed); modeEl.textContent = 'KEYBOARD'; }
+    if (keys['ArrowRight'] || keys['KeyD']) { rawMouseX = Math.min(1, rawMouseX + kbSpeed); modeEl.textContent = 'KEYBOARD'; }
+    if (keys['ArrowUp'] || keys['KeyW']) { rawMouseY = Math.min(1, rawMouseY + kbSpeed); modeEl.textContent = 'KEYBOARD'; }
+    if (keys['ArrowDown'] || keys['KeyS']) { rawMouseY = Math.max(-1, rawMouseY - kbSpeed); modeEl.textContent = 'KEYBOARD'; }
+
+    // Sector Progression
+    const newSector = Math.floor(score / 1200) + 1;
+    if (newSector > sector) {
+      sector = newSector;
+      showPopup(`SECTOR ${sector}`, 'text-emerald-300');
+      audio.playRingChime(5);
+    }
+
+    // Afterburner Boost Logic
+    if (boostHeld && boostEnergy > 2) {
+      isBoosting = true;
+      boostEnergy = Math.max(0, boostEnergy - 32 * dt);
+    } else {
+      isBoosting = false;
+      boostEnergy = Math.min(100, boostEnergy + 14 * dt);
+    }
+
+    baseSpeed = Math.min(142, 68 + (sector - 1) * 9 + score * 0.01);
+    const targetSpeed = isBoosting ? baseSpeed * 1.55 : baseSpeed;
+    currentSpeed += (targetSpeed - currentSpeed) * Math.min(1, dt * 6);
+
+    // Dynamic FOV warp & speed lines
+    const targetFov = isBoosting ? 77 : 62;
+    camera.fov += (targetFov - camera.fov) * dt * 6;
+    camera.updateProjectionMatrix();
+    speedLines.style.opacity = isBoosting ? '0.9' : '0';
+
+    // Animated Blue-to-Orange Plasma Flames + Shock Diamonds
+    const flick = 0.85 + Math.random() * 0.45 + (isBoosting ? 1.55 : 0);
+    playerPlane.userData.lFlame.scale.set(isBoosting ? 1.25 : 1, isBoosting ? 1.25 : 1, flick);
+    playerPlane.userData.rFlame.scale.set(isBoosting ? 1.25 : 1, isBoosting ? 1.25 : 1, flick);
+    playerPlane.userData.lCore.scale.set(1, 1, flick * 0.8);
+    playerPlane.userData.rCore.scale.set(1, 1, flick * 0.8);
+    playerPlane.userData.flameMat.color.setHex(isBoosting ? 0xf97316 : 0x38bdf8);
+    playerPlane.userData.coreMat.color.setHex(isBoosting ? 0xfef08a : 0x7dd3fc);
+
+    if (isBoosting) {
+      shockTimer += dt;
+      if (shockTimer > 0.09) { shockTimer = 0; spawnShockDiamond(); }
+    }
+
+    // Invulnerability blink after glancing hit
+    if (invulnTimer > 0) {
+      invulnTimer -= dt;
+      playerPlane.visible = Math.floor(invulnTimer * 12) % 2 === 0;
+    } else {
+      playerPlane.visible = true;
+    }
+
+    // Apply Sensitivity & Invert Y
+    const targetX = THREE.MathUtils.clamp(rawMouseX * sensitivity, -1, 1);
+    const targetY = THREE.MathUtils.clamp((invertY ? -rawMouseY : rawMouseY) * sensitivity, -1, 1);
+
+    const desiredX = targetX * planeBounds.x;
+    const desiredY = planeBounds.yMin + ((targetY + 1) / 2) * (planeBounds.yMax - planeBounds.yMin);
+    const dx = desiredX - playerPlane.position.x;
+    const dy = desiredY - playerPlane.position.y;
+
+    playerPlane.position.x += dx * Math.min(1, dt * 8.8);
+    playerPlane.position.y += dy * Math.min(1, dt * 8.8);
+
+    // Banking, Pitching & Aileron Deflection
+    const targetRoll = THREE.MathUtils.clamp(-dx * 0.095, -0.82, 0.82);
+    const targetPitch = THREE.MathUtils.clamp(dy * 0.068, -0.45, 0.45);
+    playerPlane.rotation.z += (targetRoll - playerPlane.rotation.z) * Math.min(1, dt * 10);
+    playerPlane.rotation.x += (targetPitch - playerPlane.rotation.x) * Math.min(1, dt * 10);
+    playerPlane.rotation.y = targetRoll * 0.16;
+    playerPlane.userData.lAileron.rotation.x = -targetRoll * 0.6;
+    playerPlane.userData.rAileron.rotation.x = targetRoll * 0.6;
+
+    // Contrails
+    trailTimer += dt;
+    if (trailTimer > 0.04) { trailTimer = 0; spawnContrail(); }
+
+    // Follow camera with shake
+    camera.position.x += (playerPlane.position.x * 0.52 - camera.position.x) * dt * 5.2;
+    camera.position.y += ((playerPlane.position.y + 4.8) - camera.position.y) * dt * 5.2;
+    camera.position.z += ((isBoosting ? 21.5 : 19) - camera.position.z) * dt * 5;
+    if (shakeIntensity > 0) {
+      camera.position.x += (Math.random() - 0.5) * shakeIntensity;
+      camera.position.y += (Math.random() - 0.5) * shakeIntensity;
+      shakeIntensity *= 0.88;
+    } else if (isBoosting) {
+      camera.position.x += (Math.random() - 0.5) * 0.08;
+      camera.position.y += (Math.random() - 0.5) * 0.08;
+    }
+    camera.lookAt(playerPlane.position.x * 0.4, playerPlane.position.y + 1, -24);
+
+    // Scroll world
+    groundTexture.offset.y -= dt * (currentSpeed * 0.015);
+    clouds.forEach(c => {
+      c.position.z += currentSpeed * 0.35 * dt;
+      if (c.position.z > 40) c.position.z = -340 - Math.random() * 60;
+    });
+
+    spawnTimer += currentSpeed * dt;
+    if (spawnTimer >= 42) { spawnTimer = 0; spawnSkyscraperRow(-340); }
+
+    const px = playerPlane.position.x;
+    const py = playerPlane.position.y;
+    const pz = playerPlane.position.z;
+
+    // Buildings: Collisions & Near-Miss Bonuses
+    for (let i = buildings.length - 1; i >= 0; i--) {
+      const b = buildings[i];
+      b.position.z += currentSpeed * dt;
+
+      const hw = b.userData.width / 2 + 1.9;
+      const hd = b.userData.depth / 2 + 1.8;
+      const dxB = Math.abs(px - b.position.x);
+      const dzB = Math.abs(pz - b.position.z);
+
+      if (dxB < hw && dzB < hd && py < b.userData.topY + 0.5) {
+        handleCollision(b);
+      } else if (!b.userData.nearMissed && dzB < hd + 1.2 && dxB < hw + 3.8 && py < b.userData.topY + 2.5) {
+        b.userData.nearMissed = true;
+        nearMisses++;
+        combo = Math.min(5, combo + 1);
+        score += 50 * combo;
+        audio.playWhoosh(0.14, 1100, 240);
+        showPopup(`+50 NEAR MISS x${combo}`, 'text-sky-300');
+      }
+
+      if (b.position.z > 40) { scene.remove(b); buildings.splice(i, 1); }
+    }
+
+    // Golden Boost Rings
+    for (let i = rings.length - 1; i >= 0; i--) {
+      const r = rings[i];
+      r.position.z += currentSpeed * dt;
+      r.rotation.z += dt * 1.6;
+      if (!r.userData.collected && r.position.distanceTo(playerPlane.position) < r.userData.radius + 1.6) {
+        r.userData.collected = true;
+        r.visible = false;
+        ringsCleared++;
+        combo = Math.min(5, combo + 1);
+        boostEnergy = Math.min(100, boostEnergy + 45);
+        score += 100 * combo;
+        audio.playRingChime(combo);
+        showPopup(`+${100 * combo} RING`, 'text-amber-300');
+      }
+      if (r.position.z > 30) { scene.remove(r); rings.splice(i, 1); }
+    }
+
+    // Energy Shield Orbs
+    for (let i = shields.length - 1; i >= 0; i--) {
+      const s = shields[i];
+      s.position.z += currentSpeed * dt;
+      s.rotation.y += dt * 2.2;
+      s.rotation.x += dt * 1.4;
+      if (!s.userData.collected && s.position.distanceTo(playerPlane.position) < 4.5) {
+        s.userData.collected = true;
+        s.visible = false;
+        hasShield = true;
+        playerPlane.userData.shieldBubble.visible = true;
+        audio.playShieldPickup();
+        showPopup('SHIELD ACTIVE', 'text-cyan-300');
+      }
+      if (s.position.z > 30) { scene.remove(s); shields.splice(i, 1); }
+    }
+
+    score += dt * (currentSpeed * 0.25);
+    audio.updateEngine((currentSpeed - 68) / 80, playerPlane.rotation.z, isBoosting, true);
+    updateHUD();
+    renderer.render(scene, camera);
+  }
+
+  window.onload = () => {
+    lastTime = performance.now();
+    animate(lastTime);
+  };
+})();
+</script>
+</body>
+</html>
